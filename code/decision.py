@@ -2,11 +2,8 @@ from dotenv import load_dotenv
 import os
 import pandas as pd
 from groq import Groq
-
-from media import get_text
-from context_builder import build_context
-
-from data_loader import load_all
+from pydantic import BaseModel, ConfigDict
+from typing import Literal
 
 load_dotenv()
 
@@ -14,45 +11,34 @@ client = Groq(
     api_key=os.environ["GROQ_API_KEY"]
 )
 
-data = load_all()  
-session_decisions = {}
-
-df = pd.read_csv("dataset/messages.csv")
-
-#for _, row in df.iterrows():
-#    text = get_text(row)
- #   context_obj = build_context(row, text, data, session_decisions)
-
-row = df.iloc[0]
-text = get_text(row, client, data)
-context_obj = build_context(row, text, data, session_decisions)
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["notify", "digest", "mute"]
+    message_type: str
+    reason: str
+    confidence: float
+    evidence_message_ids: list[str]
 
 
-response = client.chat.completions.create(
-    model="llama-3.1-8b-instant",
-    messages=[
-        {
-            "role": "system",
-            "content": """
-You are a WhatsApp message classifier.
-
-Classify messages into exactly one category:
-- notify: urgent or requires action
-- digest: useful but can wait
-- mute: spam, irrelevant, or no action needed
-
-Return:
-Category: <notify/digest/mute>
-Reason: <one sentence>
-"""
+def decide(context_prompt, token_usage):
+    response = client.chat.completions.create(
+        model="openai/gpt-oss-20b",
+        messages=[
+            {"role": "system", "content": "You are a WhatsApp message classifier. Base your decision on all the provided context and make sure to be cautious and thorough."},
+            {"role": "user", "content": context_prompt},  
+        ],
+        response_format={
+            "type": "json_schema",
+            "json_schema": {
+                "name": "decision",
+                "schema": Decision.model_json_schema(),
+                "strict": True,
+            },
         },
-        {
-            "role": "user",
-            "content": context_obj.to_prompt()
-        }
-    ],
-    temperature=0.2
-)
+        reasoning_effort="low",  
+        max_completion_tokens=1024,
+        temperature=0.2,
+    )
 
-print("\nResult:")
-print(response.choices[0].message.content)
+    decision = Decision.model_validate_json(response.choices[0].message.content)
+    return decision

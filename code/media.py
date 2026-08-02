@@ -1,5 +1,4 @@
 
-
 import base64
 from pathlib import Path
 from config import DATASET_DIR, PROJECT_ROOT
@@ -11,9 +10,9 @@ def encode_image(image_path: str) -> str:
 
 def get_media_path(id, media_type, data):
     if media_type == "image":
-        return data["images_by_id"].get(id, {}).get("path", None)
+        return data["images_by_id"].get(id, {}).get("file_path", None)
     elif media_type == "voice_note":
-        return data["voice_notes_by_id"].get(id, {}).get("path", None)
+        return data["voice_notes_by_id"].get(id, {}).get("file_path", None)
 
 
 def get_text(row, client, data):
