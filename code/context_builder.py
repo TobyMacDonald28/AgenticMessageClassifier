@@ -1,6 +1,9 @@
-from sympy import true
-
 from context_class import MessageContext
+
+
+def _flag(value):
+    """Render a 0/1 event flag, or "Unknown" when there is no event row for the message."""
+    return "Unknown" if value is None else str(bool(value))
 
 
 def build_context(row, content_text, data, session_decisions, max_history=5):
@@ -13,7 +16,7 @@ def build_context(row, content_text, data, session_decisions, max_history=5):
     recipientName = recipient_info.get("name", "Unknown")
     recipientMessagesOpened = recipient_info.get("messages_opened_30d", "Unknown")
     recipientMessagesReplied = recipient_info.get("messages_replied_30d", "Unknown")
-    recipientMessagesDismissed = recipient_info.get("messages_dismissed_30d", "Unknown")
+    recipientMessagesDismissed = recipient_info.get("notifications_dismissed_30d", "Unknown")
     recipientMessagesReported = recipient_info.get("messages_reported_30d", "Unknown")
 
     recipient_summary = f"Name: {recipientName}, Messages Opened (30d): {recipientMessagesOpened}, Messages Replied (30d): {recipientMessagesReplied}, Messages Dismissed (30d): {recipientMessagesDismissed}, Messages Reported (30d): {recipientMessagesReported}"
@@ -22,7 +25,7 @@ def build_context(row, content_text, data, session_decisions, max_history=5):
     senderName = sender_info.get("name", "Unknown")
     senderMessagesOpened = sender_info.get("messages_opened_30d", "Unknown")
     senderMessagesReplied = sender_info.get("messages_replied_30d", "Unknown")
-    senderMessagesDismissed = sender_info.get("messages_dismissed_30d", "Unknown")
+    senderMessagesDismissed = sender_info.get("notifications_dismissed_30d", "Unknown")
     senderMessagesReported = sender_info.get("messages_reported_30d", "Unknown")
     sender_summary = f"Name: {senderName}, Messages Opened (30d): {senderMessagesOpened}, Messages Replied (30d): {senderMessagesReplied}, Messages Dismissed (30d): {senderMessagesDismissed}, Messages Reported (30d): {senderMessagesReported}"
 
@@ -69,17 +72,17 @@ def build_context(row, content_text, data, session_decisions, max_history=5):
     for msg in message_history:
         msgtxt = msg.get("message_text", "No text available")
         response = data["events_by_message_id"].get(msg.get("message_id"), {})
-        msgopened = response.get("messages_opened", "Unknown")
-        msgreplied = response.get("messages_replied", "Unknown")
-        msgdismissed = response.get("messages_dismissed", "Unknown")
-        muted = response.get("muted_after_message", "Unknown")
-        msgreported = response.get("reported_after_message", "Unknown")
+        msgopened = response.get("message_opened")
+        msgreplied = response.get("message_replied")
+        msgdismissed = response.get("notification_dismissed")
+        muted = response.get("muted_after_message")
+        msgreported = response.get("message_reported")
         msgsummary = f"""Message: {msgtxt}, 
-        Opened: { 'True' if msgopened else 'False' }, 
-        Replied: { 'True' if msgreplied else 'False' }, 
-        Dismissed: { 'True' if msgdismissed else 'False' }, 
-        Muted: { 'True' if muted else 'False' }, 
-        Reported: {'True' if msgreported else 'False'}"""
+        Opened: {_flag(msgopened)}, 
+        Replied: {_flag(msgreplied)}, 
+        Dismissed: {_flag(msgdismissed)}, 
+        Muted: {_flag(muted)}, 
+        Reported: {_flag(msgreported)}"""
         msg_summaries.append(msgsummary)
 
     msg_summaries_str = "\n".join(msg_summaries)
