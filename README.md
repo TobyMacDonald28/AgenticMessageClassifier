@@ -1,130 +1,89 @@
-# HackerRank Orchestrate
+# Agentic Message Classifier
 
-Starter repository for the **HackerRank Orchestrate** 24-hour hackathon.
+An LLM-powered notification router for WhatsApp, built in 24 hours for the **HackerRank Orchestrate** hackathon (August 2026). For every incoming message — text, image poster or voice note — it decides whether the user should be interrupted now (`notify`), shown it later (`digest`), or never see it (`mute`), and explains why.
 
-## Message Notification Router
-
-Build an AI-powered system for WhatsApp that decides which messages deserve immediate attention, which should wait, and which should be muted.
-
-The system must reason over multimodal messages, including text messages, image posters/screenshots, and voice notes.
-
-WhatsApp is noisy. A user can receive family chats, society notices, school updates, co-worker messages, business account promotions, image posters, voice notes, and scams in the same message stream. Treating every message the same creates two bad outcomes: important messages get missed, and unwanted or risky messages interrupt the user.
-
-Read [`problem_statement.md`](./problem_statement.md) for the full task spec, input/output schema, allowed values, and submission format.
+The full challenge spec, input schema and allowed labels are in [`problem_statement.md`](./problem_statement.md).
 
 ---
 
-## Repository Layout
+## How It Works
+
+Each message in `dataset/messages.csv` goes through a five-stage pipeline:
+
+```text
+messages.csv ──► load ──► normalise media ──► build context ──► LLM decision ──► output.csv
+```
+
+1. **Load** (`data_loader.py`) — Reads every dataset CSV once and turns it into lookup tables keyed by user, group, business and message ID. Message history is grouped per sender (the business ID for business chats, the user ID otherwise) and sorted by time.
+2. **Normalise media** (`media.py`) — Text passes straight through. Images are base64-encoded and sent to a vision model on Groq (`qwen/qwen3.6-27b`), which describes the poster or screenshot's text and visual context in 2–3 sentences so the rest of the pipeline only ever deals with text.
+3. **Build context** (`context_builder.py`, `context_class.py`) — Assembles everything the decision model needs into a single `MessageContext` prompt:
+   - the recipient's 30-day engagement stats (opened, replied, dismissed, reported);
+   - **business senders**: verified status, account age, recent report count, sending-domain age, and an explicit warning when the domain a sender uses doesn't match the business's official domain — a strong phishing signal;
+   - **group chats**: group name and member count;
+   - the sender's last 5 messages, each with how the user reacted to it;
+   - the decisions already made for the same sender earlier in the run, so repeated messages are handled consistently.
+4. **Decide** (`decision.py`) — Sends the context to `openai/gpt-oss-20b` on Groq using structured outputs: the response is forced to match a JSON schema generated from a Pydantic `Decision` model (`action`, `message_type`, `reason`, `confidence`, `evidence_message_ids`) and validated on the way back. Temperature is kept at 0.2 for consistency.
+5. **Write** (`main.py`) — Runs the pipeline over every message, falls back to a zero-confidence `mute` if the decision call fails so no row goes missing, and writes `dataset/output.csv` in the exact column order the grader expects.
+
+---
+
+## 📁 Repository Layout
 
 ```text
 .
-├── AGENTS.md                         # Rules for AI coding tools + transcript logging
-├── problem_statement.md              # Full challenge statement
-├── README.md                         # You are here
-└── dataset/
-    ├── messages.csv                  # Messages to route
-    ├── output.csv                    # Blank submission template
-    ├── sample_messages.csv           # Solved examples
-    ├── users.csv                     # User notification behavior
-    ├── groups.csv                    # Group metadata
-    ├── group_members.csv             # User-group relationships
-    ├── business_accounts.csv         # Business sender metadata
-    ├── user_business_history.csv     # User-business history
-    ├── message_history.csv           # Historical messages
-    ├── message_events.csv            # User reactions to historical messages
-    ├── images.csv                    # Image IDs and media file paths
-    ├── voice_notes.csv               # Voice note IDs and media file paths
-    ├── daily_notification_summary.csv
-    └── media/
-        ├── images/
-        └── audio/
+├── code/
+│   ├── main.py               # Entry point: runs the pipeline and writes output.csv
+│   ├── config.py             # Dataset and output paths
+│   ├── data_loader.py        # CSVs → lookup dictionaries
+│   ├── media.py              # Image description (and voice-note transcription, WIP)
+│   ├── context_builder.py    # Builds the per-message context
+│   ├── context_class.py      # MessageContext dataclass and prompt template
+│   ├── decision.py           # Structured-output LLM call and Decision schema
+│   └── evaluation/           # Placeholder for an evaluation script
+├── dataset/                  # Challenge data, media and output.csv (from HackerRank)
+├── problem_statement.md      # Full challenge statement
+└── requirements.txt
 ```
 
 ---
 
-## What You Need to Build
+## 🛠️ Setup
 
-For every row in `dataset/messages.csv`, produce one row in `output.csv` with:
+Requires Python 3.10+ and a [Groq](https://console.groq.com) API key.
 
-| Column | Meaning |
-|---|---|
-| `message_id` | Incoming message ID |
-| `action` | One of `notify`, `digest`, or `mute` |
-| `message_type` | Best-fit message category |
-| `reason` | Short human-readable explanation |
-| `confidence` | Number from `0` to `1` |
-| `evidence_message_ids` | Historical message IDs used as evidence; write `none` if there is no useful evidence |
+```bash
+git clone https://github.com/TobyMacDonald28/AgenticMessageClassifier.git
+cd AgenticMessageClassifier
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+echo "GROQ_API_KEY=your_key_here" > .env   # .env is git-ignored
+```
 
-Your system should make personalized decisions using the provided message, user, group, business, media, and historical interaction data.
-For image and voice-note messages, `images.csv` and `voice_notes.csv` only provide file paths; your system should inspect the media files themselves.
+## 🏃‍♂️ Running
 
----
+Run from the repository root (paths are resolved relative to it):
 
-## Suggested Workflow
+```bash
+python code/main.py
+```
 
-1. Inspect `dataset/sample_messages.csv` to understand the expected output format.
-2. Load `dataset/messages.csv` and all relevant context files.
-3. Build your routing system using any approach: LLMs, retrieval, rules, classifiers, agents, or hybrids.
-4. Write predictions to `output.csv`.
-5. Evaluate your approach on the solved sample rows before submitting.
-
-You may use any language or runtime. Python, JavaScript, and TypeScript are all reasonable choices.
+Progress is printed per message, and predictions are written to `dataset/output.csv`. The copy committed there was generated before a fix to how past reactions are read into the prompt, so re-run the pipeline to refresh it.
 
 ---
 
-## Requirements
+## 🔭 Limitations & Next Steps
 
-Your solution must:
+This was a 24-hour build, and a few parts of the spec are still open:
 
-- be runnable from the terminal
-- read the provided files from `dataset/`
-- produce a valid `output.csv`
-- include one prediction for every `message_id` in `dataset/messages.csv`
-- not use organizer-only files or hardcoded labels
-
-If you use API keys or secrets, read them from environment variables. Never hardcode secrets in the repo.
+- **Voice notes** — The dataset marks them with `media_type = voice`, but the transcription branch checks for `voice_note`, so voice messages currently reach the model with no text. Wiring this to Groq's Whisper endpoint is the next fix.
+- **Evidence IDs** — History is summarised without message IDs, so the model has nothing to cite and `evidence_message_ids` is always `none`. The spec also expects IDs separated by semicolons.
+- **Label set** — `message_type` is a free string in the schema; restricting it to the 11 allowed values (`personal`, `urgent`, `event`, `payment`, `business_update`, `promotion`, `greeting`, `forward`, `spam`, `scam`, `unknown`) would stop the model inventing categories.
+- **Do-not-disturb windows** — Each user has one in `users.csv`, but they aren't used yet.
+- **Evaluation** — `code/evaluation/` is a stub; scoring predictions against the solved examples in `dataset/sample_messages.csv` would make prompt changes measurable.
 
 ---
 
-## Evaluation
+## Acknowledgements
 
-Your `output.csv` will be compared against hidden ground-truth labels.
-
-The scoring will consider:
-
-- correctness of `action`
-- correctness of `message_type`
-- usefulness and consistency of `reason`
-- whether `evidence_message_ids` point to relevant historical messages
-- reasonable confidence calibration
-
-Strong systems will combine retrieval, structured metadata, behavioral history, safety checks, OCR/ASR handling, and contextual reasoning.
-
----
-
-## Chat Transcript Logging
-
-This repo includes an [`AGENTS.md`](./AGENTS.md) file for AI coding tools. It asks compatible tools to append conversation summaries to:
-
-| Platform | Path |
-|---|---|
-| macOS / Linux | `$HOME/hackerrank_orchestrate_august26/log.txt` |
-| Windows | `%USERPROFILE%\hackerrank_orchestrate_august26\log.txt` |
-
-Upload this log as your chat transcript at submission time. Do not paste secrets into the chat.
-
----
-
-## Submission
-
-Submit the following files as instructed by HackerRank:
-
-1. **Code zip**: full runnable solution, prompts/configs, README, and any evaluation files.
-2. **Predictions CSV**: final `output.csv` for all rows in `dataset/messages.csv`.
-3. **Chat transcript**: the `log.txt` described above.
-
-Before submitting, confirm:
-
-- `output.csv` has one row per row in `dataset/messages.csv`.
-- `output.csv` has the exact required columns in the exact required order.
-- Your runnable code and setup instructions are included in `code.zip`.
+The challenge, dataset and media come from HackerRank's [Orchestrate starter repository](https://github.com/interviewstreet/hackerrank-orchestrate-august26), which this repo is forked from.
